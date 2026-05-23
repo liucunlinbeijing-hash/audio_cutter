@@ -35,7 +35,6 @@ function formatTime(seconds) {
 const MIN_GAP_SEC = 0.2;
 
 const state = {
-    sessionId: null,
     durationSec: 0,
     wavesurfer: null,
     regionsPlugin: null,
@@ -44,6 +43,12 @@ const state = {
     silent: false,
     // 下载列表中的 mini-WaveSurfer 实例列表，用于互斥暂停 + 批量销毁
     miniPlayers: [],
+    // 用户选择的原始音频 File 对象 + 主波形使用的 blob URL
+    audioFile: null,
+    audioBlobUrl: null,
+    // FFmpeg.wasm 实例懒加载;ffmpegLoading 保存加载中的 Promise 防并发
+    ffmpeg: null,
+    ffmpegLoading: null,
 };
 
 // ---- 元素引用 ----
@@ -71,38 +76,27 @@ function setStatus(msg, kind = "") {
 
 // ---- 上传 ----
 
-fileInput.addEventListener("change", async () => {
+fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
 
     fileName.textContent = file.name;
     fileDuration.textContent = "";
-    setStatus("正在上传并解析...");
+    setStatus("正在加载音频...");
     btnPlay.disabled = true;
     btnSplit.disabled = true;
     downloadSection.hidden = true;
 
-    const fd = new FormData();
-    fd.append("file", file);
-    let resp;
-    try {
-        resp = await fetch("/api/upload", { method: "POST", body: fd });
-    } catch (e) {
-        setStatus("上传失败: " + e.message, "err");
-        return;
+    // 释放上一份主音频的 blob URL,避免大文件内存泄漏
+    if (state.audioBlobUrl) {
+        URL.revokeObjectURL(state.audioBlobUrl);
     }
-    if (!resp.ok) {
-        const detail = await resp.json().catch(() => ({ detail: resp.statusText }));
-        setStatus("上传失败: " + (detail.detail || resp.statusText), "err");
-        return;
-    }
-    const data = await resp.json();
-    state.sessionId = data.session_id;
-    state.durationSec = data.duration_ms / 1000.0;
-    fileDuration.textContent = "时长: " + formatTime(state.durationSec);
+    state.audioFile = file;
+    state.audioBlobUrl = URL.createObjectURL(file);
+    state.durationSec = 0; // 等 WaveSurfer ready 后用 getDuration() 设置
 
     resetSplits();
-    initWaveSurfer(data.audio_url);
+    initWaveSurfer(state.audioBlobUrl);
 });
 
 // ---- WaveSurfer 初始化 ----
@@ -131,6 +125,9 @@ function initWaveSurfer(audioUrl) {
     const unlock = () => {
         if (unlocked) return;
         unlocked = true;
+        // 时长来自浏览器解码结果(无后端响应可参考)
+        state.durationSec = state.wavesurfer.getDuration();
+        fileDuration.textContent = "时长: " + formatTime(state.durationSec);
         btnPlay.disabled = false;
         btnSplit.disabled = false;
         updatePlayTime();
@@ -367,7 +364,38 @@ function applyBoundaryEdit(splitId, text) {
     setStatus("");
 }
 
-// ---- 拆分（NDJSON 流） ----
+// ---- 拆分（本地 FFmpeg.wasm） ----
+
+// 首次加载 FFmpeg.wasm core(~30MB),后续复用。
+//
+// v0.12 + 纯 CDN 加载有两个坑:
+// 1) Worker constructor 不允许跨域,默认从 unpkg 加载 worker.js 会抛 SecurityError
+//    → worker 脚本本地化(frontend/vendor/ffmpeg-worker.js),通过 classWorkerURL 覆盖
+// 2) v0.12 worker 用 `{ type: "module" }` 启动,module worker 里 importScripts 不工作,
+//    fallback 是 `import(coreURL)`,但 UMD 版 ffmpeg-core 没有 ESM default export
+//    → coreURL/wasmURL 必须指向 ESM 版(/dist/esm/...),让 fallback 的 dynamic import 走通
+//
+// 这两个文件加起来 ~30MB,Service Worker 部署后会被一并缓存,二次启动秒开。
+async function ensureFFmpeg() {
+    if (state.ffmpeg) return state.ffmpeg;
+    if (state.ffmpegLoading) return state.ffmpegLoading;
+    state.ffmpegLoading = (async () => {
+        const { FFmpeg } = window.FFmpegWASM;
+        const coreBase = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
+        const ffmpeg = new FFmpeg();
+        await ffmpeg.load({
+            coreURL: `${coreBase}/ffmpeg-core.js`,
+            wasmURL: `${coreBase}/ffmpeg-core.wasm`,
+            classWorkerURL: new URL(
+                "vendor/ffmpeg-worker.js",
+                window.location.href
+            ).toString(),
+        });
+        state.ffmpeg = ffmpeg;
+        return ffmpeg;
+    })();
+    return state.ffmpegLoading;
+}
 
 function resetProgressUI() {
     progressSection.hidden = false;
@@ -420,8 +448,8 @@ function handleSplitEvent(event, ctx) {
 }
 
 btnSplit.addEventListener("click", async () => {
-    if (!state.sessionId) {
-        setStatus("请先上传文件", "err");
+    if (!state.audioFile) {
+        setStatus("请先选择音频文件", "err");
         return;
     }
     const bounds = getBoundaries();
@@ -433,6 +461,14 @@ btnSplit.addEventListener("click", async () => {
         setStatus("没有可拆分的段", "err");
         return;
     }
+    // 本地校验:开始 < 结束(以前后端做,现在前端做)
+    for (let i = 0; i < segments.length; i++) {
+        const s = segments[i];
+        if (s.start >= s.end) {
+            setStatus(`第 ${i + 1} 段:开始时间必须小于结束时间`, "err");
+            return;
+        }
+    }
 
     setStatus("");
     btnSplit.disabled = true;
@@ -440,63 +476,50 @@ btnSplit.addEventListener("click", async () => {
     downloadList.innerHTML = "";
     resetProgressUI();
 
-    let resp;
-    try {
-        resp = await fetch("/api/split", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                session_id: state.sessionId,
-                segments,
-            }),
-        });
-    } catch (e) {
-        setStatus("拆分请求失败: " + e.message, "err");
-        progressSection.hidden = true;
-        btnSplit.disabled = false;
-        return;
-    }
-    if (!resp.ok) {
-        // 校验失败走 4xx，不进流
-        const detail = await resp.json().catch(() => ({ detail: resp.statusText }));
-        setStatus("拆分失败: " + (detail.detail || resp.statusText), "err");
-        progressSection.hidden = true;
-        btnSplit.disabled = false;
-        return;
-    }
-
     const ctx = { total: 0 };
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
     try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop(); // 留下不完整的一行
-            for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed) continue;
-                let event;
-                try {
-                    event = JSON.parse(trimmed);
-                } catch (e) {
-                    console.error("解析进度事件失败:", trimmed, e);
-                    continue;
-                }
-                handleSplitEvent(event, ctx);
-            }
+        handleSplitEvent({ type: "start", total_segments: segments.length }, ctx);
+        // FFmpeg 首次会下 ~30MB(core+wasm),后续走 Service Worker 缓存
+        if (!state.ffmpeg) {
+            setProgress(2, "首次加载 FFmpeg(~30MB,后续启动会被缓存)...");
         }
-        // 处理最后可能残留的一行
-        if (buffer.trim()) {
-            try {
-                handleSplitEvent(JSON.parse(buffer.trim()), ctx);
-            } catch (_) {}
+        const ffmpeg = await ensureFFmpeg();
+        handleSplitEvent({ type: "loading" }, ctx);
+        // 把原始音频写入 wasm 文件系统;用 input.bin 让 ffmpeg 按内容嗅探格式
+        const { fetchFile } = window.FFmpegUtil;
+        await ffmpeg.writeFile("input.bin", await fetchFile(state.audioFile));
+        handleSplitEvent({
+            type: "loaded",
+            duration_ms: Math.round(state.durationSec * 1000),
+        }, ctx);
+        // 逐段拆分(-c copy 流复制,不重编码,AAC 帧独立无需对齐关键帧)
+        const files = [];
+        for (let i = 0; i < segments.length; i++) {
+            const { start, end } = segments[i];
+            handleSplitEvent({
+                type: "segment",
+                index: i + 1,
+                total: segments.length,
+            }, ctx);
+            const outName = `segment_${i + 1}.aac`;
+            await ffmpeg.exec([
+                "-ss", String(start),
+                "-to", String(end),
+                "-i", "input.bin",
+                "-c", "copy",
+                "-f", "adts",
+                outName,
+            ]);
+            const data = await ffmpeg.readFile(outName);
+            const blob = new Blob([data.buffer], { type: "audio/aac" });
+            files.push({ name: outName, url: URL.createObjectURL(blob) });
+            try { await ffmpeg.deleteFile(outName); } catch (_) {}
         }
+        try { await ffmpeg.deleteFile("input.bin"); } catch (_) {}
+        handleSplitEvent({ type: "done", files }, ctx);
     } catch (e) {
-        setStatus("读取进度流失败: " + e.message, "err");
+        console.error(e);
+        handleSplitEvent({ type: "error", detail: e.message || String(e) }, ctx);
     } finally {
         btnSplit.disabled = false;
     }

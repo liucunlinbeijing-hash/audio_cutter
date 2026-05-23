@@ -1,8 +1,8 @@
 # 音频剪辑工具
 
-一个本地运行的 Web 音频剪辑工具：把 AAC / m4a 音频按指定时间段拆成多段，输出 AAC 文件。
+一个**纯前端**的音频剪辑工具：把 AAC / m4a 音频按指定时间段拆成多段，输出 AAC 文件。
 
-启动后会自动打开浏览器，所有操作（波形预览、播放、点击切分、拖拽调整、下载）都在网页上完成。
+所有处理（解码、波形预览、拆分、下载、试听）全部在浏览器内完成 —— 没有后端、没有上传到任何服务器，文件不会离开你的设备。
 
 ## 功能
 
@@ -19,71 +19,48 @@
 
 | 角色 | 技术 |
 |---|---|
-| 后端 | FastAPI + uvicorn（本地 127.0.0.1:8765） |
-| 前端 | 原生 HTML/JS + [WaveSurfer.js v7](https://wavesurfer.xyz/) (CDN) |
-| 音频处理 | pydub + ffmpeg |
-| 部署形态 | 单进程；FastAPI 同时 serve API 和静态前端 |
+| UI | 原生 HTML/JS + [WaveSurfer.js v7](https://wavesurfer.xyz/) (CDN) |
+| 音频解码 | 浏览器原生（主波形） |
+| 音频拆分 | [FFmpeg.wasm](https://ffmpegwasm.netlify.app/) (`-c copy` 流复制,无损快切) |
+| 部署形态 | 纯静态文件，任意支持 HTTPS 的静态托管即可 |
 
-后端只承担"上传→解码→拆分→输出"四件事，所有交互全在浏览器里。
+没有后端进程，没有 session，没有数据库 —— 选好文件、点击拆分、下载，全程在浏览器标签页内。
 
 ## 项目结构
 
 ```
 audio_cutter/
-├── main.py                 # 入口：清理过期 session → 启 uvicorn → 自动开浏览器
-├── requirements.txt        # Python 依赖
-├── README.md               # 本文件
-├── backend/
-│   ├── __init__.py
-│   ├── app.py              # FastAPI 路由：upload / audio / split / download + 静态资源挂载
-│   ├── audio.py            # pydub 音频加载、拆分、zip 打包（不依赖 FastAPI 的纯函数）
-│   └── storage.py          # 临时目录管理（session 隔离 + 启动时清理过期 session）
+├── README.md
 ├── frontend/
-│   ├── index.html          # 单页 UI
-│   ├── app.js              # 上传、WaveSurfer Region 管理、点击切分、下载列表
+│   ├── index.html          # 单页 UI（CDN 引入 WaveSurfer + FFmpeg.wasm）
+│   ├── app.js              # WaveSurfer Region 管理、点击切分、FFmpeg.wasm 拆分、下载列表 + 预览
 │   └── style.css
 └── tests/
-    ├── e2e_test.py         # Playwright 端到端测试脚本（15 个场景）
+    ├── e2e_test.py         # Playwright 端到端测试脚本（16 个场景）
     └── TEST_STANDARD.md    # 测试标准与执行流程
 ```
 
-运行期会产生：
-- `.tmp/<session_id>/`：用户上传的音频和拆分输出，启动时清理 1 小时前的 session
+运行期产物：
 - `tests/artifacts/`：测试运行的截图、console / network 日志
 
 ## 环境要求
 
-- Python 3.9+
-- ffmpeg（建议 8.x；用 `ffmpeg -version` 确认在 PATH 中可调用）
-- macOS / Linux / Windows 均可（开发与测试在 macOS arm64 验证过）
+- 现代浏览器（Chrome 90+ / Safari 14+ / Edge / Firefox 90+）
+- 任意能起静态 HTTP 服务的工具（仅用于本地开发）
+- 部署到生产时只需任何静态托管，**必须 HTTPS**（Service Worker / 大文件读取需要 Secure Context）
 
-## 安装
-
-```bash
-# 1. 创建并激活虚拟环境（可选但推荐）
-python3 -m venv .venv
-source .venv/bin/activate     # Windows: .venv\Scripts\activate
-
-# 2. 安装依赖
-pip install -r requirements.txt
-
-# 3. 安装 ffmpeg（如未安装）
-# macOS:
-brew install ffmpeg
-# Ubuntu/Debian:
-sudo apt install ffmpeg
-# Windows: 从 https://ffmpeg.org/download.html 下载，把 bin/ 加入 PATH
-```
-
-## 启动
+## 本地运行
 
 ```bash
-python main.py
+# Python 自带的静态服务器即可（用作开发服务器,localhost 算 Secure Context）
+python3 -m http.server 8765 --directory frontend
 ```
 
-启动后会自动在默认浏览器打开 `http://127.0.0.1:8765`。如果没自动打开，手动访问即可。
+浏览器打开 `http://127.0.0.1:8765`。终止：`Ctrl+C`。
 
-终止：在终端按 `Ctrl+C`。
+或者用 `npx serve frontend/`、`npx http-server frontend/` 也行。
+
+> 第一次点"开始拆分"会下载 FFmpeg.wasm core (~30MB),后续启动会被浏览器缓存（或 Service Worker 缓存,见后续阶段）。
 
 ## 使用流程
 
@@ -96,17 +73,6 @@ python main.py
 7. 下方出现"下载列表"，**点每行的"下载"按钮**才会触发浏览器下载
 8. 想先听一下再决定是否下载：点"预览"，下方展开 mini 波形，点"播放"试听；点击波形任意位置可跳转
 
-## HTTP API（如果想脚本化调用）
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| `POST` | `/api/upload` | multipart 上传音频，返回 `{session_id, duration_ms, audio_url}` |
-| `GET`  | `/api/audio/{session_id}` | 取上传的原音频（自动识别 MIME） |
-| `POST` | `/api/split` | body: `{session_id, segments:[{start,end},...]}`，**响应为 NDJSON 流**（`application/x-ndjson`）：依次推送 `start / loading / loaded / segment / done / error` 事件，最后一条 `done` 含 `files:[{name,url},...]` |
-| `GET`  | `/api/download/{session_id}/{filename}` | 下载拆分输出 |
-
-时间参数统一用浮点秒。
-
 ## 测试
 
 详见 [`tests/TEST_STANDARD.md`](tests/TEST_STANDARD.md)。一键回归：
@@ -118,13 +84,13 @@ HEADLESS=1 ./.venv/bin/python tests/e2e_test.py  # 无头模式
 
 ## 已知限制
 
-- 仅支持单机本地运行，无认证（`/api/audio/{id}` 任何人猜到 session_id 都能取）
-- 不做并发拆分进度推送（任务发起后同步等结果）
-- 输出格式固定 AAC（pydub `format="adts"`，新版 ffmpeg 不再支持裸 `aac` muxer）
 - 浏览器侧的 m4a / AAC 解码取决于浏览器内置解码器，Chromium/Safari 都支持，Firefox 部分变体不支持
+- FFmpeg.wasm 首次加载 ~30MB，受网络速度影响（unpkg CDN）
+- 大文件性能受限于浏览器单线程（单线程 wasm 版本，避免 COOP/COEP headers 依赖）；建议 < 200MB
 
 ## 技术备注
 
-- 后端 `/api/audio/{id}` 会**按文件头探测 MIME**（`audio/mp4` vs `audio/aac` vs `audio/mpeg` vs `audio/wav`），不能简单按 `.aac` 后缀返回 `audio/aac` —— 否则上传的 m4a 容器会被浏览器按 ADTS 解码而失败
-- AAC 输出用 ffmpeg 的 `adts` muxer，不要用 `aac`（已被 ffmpeg 8.x 移除）
-- 前端通过 CDN 加载 WaveSurfer.js，首次运行需要网络访问 `unpkg.com`
+- 主波形用浏览器原生解码 `URL.createObjectURL(file)`，依赖 MediaSource 自动嗅探格式
+- 拆分用 FFmpeg.wasm 的 `-c copy` 流复制（不重编码），AAC 帧独立可解码，切点无需对齐关键帧
+- 输出格式固定 AAC ADTS（`-f adts`，新版 ffmpeg 不再支持裸 `aac` muxer）
+- WaveSurfer + FFmpeg 资源通过 CDN 加载，首次需联网（后续会接 Service Worker 离线缓存）

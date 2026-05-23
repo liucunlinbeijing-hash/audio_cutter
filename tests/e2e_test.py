@@ -81,13 +81,9 @@ def step(num: int, name: str, page: Page, fn) -> Any:
 # ---------- server lifecycle ----------
 
 def kill_stale() -> None:
+    # 杀掉残留的静态 http.server(占 8765 端口)
     subprocess.run(
-        ["pkill", "-f", "uvicorn"],
-        stderr=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-    )
-    subprocess.run(
-        ["pkill", "-f", "backend.app"],
+        ["pkill", "-f", "http.server 8765"],
         stderr=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
     )
@@ -95,9 +91,10 @@ def kill_stale() -> None:
 
 
 def start_server() -> subprocess.Popen:
+    """启动纯静态 http server 服务 frontend/ 目录(PWA 模式无后端)。"""
     py = PROJECT_ROOT / ".venv" / "bin" / "python"
     proc = subprocess.Popen(
-        [str(py), "main.py"],
+        [str(py), "-m", "http.server", "8765", "--directory", "frontend"],
         cwd=str(PROJECT_ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -143,51 +140,35 @@ def run(page: Page) -> None:
 
     step(1, "页面加载", page, s1)
 
-    # ---- Step 2: 上传 demo.aac ----
-    upload_info: dict = {}
+    # ---- Step 2: 选择 demo.aac(本地处理,无 HTTP 上传) ----
+    audio_info: dict = {}
 
     def s2():
-        with page.expect_response(
-            lambda r: r.url.endswith("/api/upload") and r.request.method == "POST",
-            timeout=60_000,
-        ) as info:
-            page.locator("#file-input").set_input_files(str(DEMO_FILE))
-        resp = info.value
-        assert resp.status == 200, f"upload status={resp.status}, body={resp.text()}"
-        body = resp.json()
-        upload_info.update(body)
-        assert body.get("duration_ms", 0) > 0, f"duration_ms={body.get('duration_ms')}"
-        return f"duration_ms={body['duration_ms']}, session_id={body['session_id'][:8]}..."
+        page.locator("#file-input").set_input_files(str(DEMO_FILE))
+        # 等 #file-name 显示文件名,确认 fileInput change handler 触发
+        page.wait_for_function(
+            """() => {
+                const el = document.querySelector('#file-name');
+                return el && el.textContent.includes('demo.aac');
+            }""",
+            timeout=10_000,
+        )
+        return "file selected: demo.aac"
 
-    step(2, "上传 demo.aac", page, s2)
+    step(2, "选择 demo.aac", page, s2)
 
-    # ---- Step 3: MIME 验证（关键回归） ----
+    # ---- Step 3: 无 /api/ 请求(关键回归 —— 验证去后端化) ----
     def s3():
-        # 等 /api/audio/{id} 请求出现并完成（WaveSurfer 触发的）
-        audio_url_path = upload_info["audio_url"]
-        for entry in network_log:
-            if audio_url_path in entry:
-                # parse "GET http://... 200 audio/mp4"
-                m = re.search(r"([\w/.+-]+/[\w/.+-]+)$", entry.split(" ")[-1])
-                if m:
-                    ct = m.group(1)
-                    assert ct == "audio/mp4", f"Content-Type 应为 audio/mp4，实际 {ct}"
-                    return f"Content-Type={ct}"
-        # 如果尚未捕获，等一下再轮询
-        deadline = time.time() + 10
-        while time.time() < deadline:
-            for entry in network_log:
-                if audio_url_path in entry:
-                    parts = entry.rsplit(" ", 1)
-                    ct = parts[-1].strip()
-                    assert ct == "audio/mp4", f"Content-Type 应为 audio/mp4，实际 {ct}"
-                    return f"Content-Type={ct}"
-            time.sleep(0.3)
-        raise AssertionError(f"未捕获到 {audio_url_path} 的响应")
+        # PWA 模式下所有处理在浏览器内,不应该有任何 /api/* 请求
+        api_requests = [e for e in network_log if "/api/" in e]
+        assert not api_requests, (
+            f"PWA 模式不应该有 /api/ 请求,实际抓到: {api_requests[:3]}"
+        )
+        return f"no /api/ requests (network entries: {len(network_log)})"
 
-    step(3, "MIME 验证 (audio/mp4)", page, s3)
+    step(3, "无后端请求 (PWA 路径回归)", page, s3)
 
-    # ---- Step 4: 解码完成 → 按钮解锁 ----
+    # ---- Step 4: 解码完成 → 按钮解锁 + 拿到总时长 ----
     def s4():
         try:
             page.wait_for_function(
@@ -205,9 +186,14 @@ def run(page: Page) -> None:
         assert "成功" in status_text or status_text == "", (
             f"状态栏未显示成功：{status_text!r}"
         )
-        return f"status={status_text!r}"
+        # 从 #file-duration "时长: mm:ss.xx" 文本里 parse 总时长
+        dur_text = page.locator("#file-duration").text_content() or ""
+        m = re.match(r"时长:\s*(\d+):(\d+(?:\.\d+)?)", dur_text)
+        assert m, f"#file-duration 文本格式异常: {dur_text!r}"
+        audio_info["duration_sec"] = int(m.group(1)) * 60 + float(m.group(2))
+        return f"duration={audio_info['duration_sec']:.2f}s, status={status_text!r}"
 
-    step(4, "解码完成（按钮解锁）", page, s4)
+    step(4, "解码完成（按钮解锁 + 时长）", page, s4)
 
     # ---- Step 5: 添加 3 个拆分点 ----
     def s5():
@@ -229,7 +215,7 @@ def run(page: Page) -> None:
     step(5, "点击波形添加 3 个拆分点", page, s5)
 
     # ---- Step 6: 段时间合理 ----
-    duration_sec = upload_info["duration_ms"] / 1000.0
+    duration_sec = audio_info["duration_sec"]
 
     def s6():
         rows = page.locator("#segment-list .segment-row")
@@ -323,20 +309,15 @@ def run(page: Page) -> None:
     expected_seg_count = page.locator("#segment-list .segment-row").count()
 
     def s11():
-        with page.expect_response(
-            lambda r: r.url.endswith("/api/split"), timeout=60_000
-        ) as info:
-            page.locator("#btn-split").click()
-        resp = info.value
-        assert resp.status == 200, f"split status={resp.status}"
-        # Content-Type 在 Playwright 的 response 事件里被 Chromium 重分类成 json，
-        # 实际 wire 上是 x-ndjson（curl 验证过）；用进度条到 100 作为端到端证据
+        page.locator("#btn-split").click()
+        # PWA 模式无网络响应可监听,只能等进度条到 100%
+        # 超时上调到 240s:FFmpeg.wasm 首次加载需 5-30s(CDN 网速),加上拆分时间
         page.wait_for_function(
             """() => {
                 const b = document.querySelector('#progress-bar');
                 return b && Number(b.value) === 100;
             }""",
-            timeout=120_000,
+            timeout=240_000,
         )
         page.wait_for_selector("#download-section:not([hidden])", timeout=5000)
         rows = page.locator("#download-list .download-row").count()
@@ -345,7 +326,7 @@ def run(page: Page) -> None:
         )
         return f"files={rows}"
 
-    step(11, "单文件拆分（流式）", page, s11)
+    step(11, "本地拆分（FFmpeg.wasm）", page, s11)
 
     # ---- Step 12: 单文件下载（仅下载第 1 个）----
     def s12():
