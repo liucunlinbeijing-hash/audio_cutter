@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Iterator, Literal
+from typing import Iterator
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -35,7 +35,6 @@ class Segment(BaseModel):
 class SplitRequest(BaseModel):
     session_id: str
     segments: list[Segment]
-    package: Literal["single", "zip"] = "single"
 
 
 # 注：/api/split 改为 NDJSON 流后，DownloadFile / SplitResponse 已删除，
@@ -124,7 +123,7 @@ def split_audio(req: SplitRequest) -> StreamingResponse:
 
     def event_stream() -> Iterator[str]:
         total = len(req.segments)
-        yield _ndjson({"type": "start", "total_segments": total, "mode": req.package})
+        yield _ndjson({"type": "start", "total_segments": total})
 
         # 加载音频
         yield _ndjson({"type": "loading"})
@@ -171,28 +170,13 @@ def split_audio(req: SplitRequest) -> StreamingResponse:
             yield _ndjson({"type": "error", "detail": str(exc)})
             return
 
-        # zip 打包（如需要）
-        if req.package == "zip":
-            yield _ndjson({"type": "zipping"})
-            try:
-                zip_path = audio.zip_files(files, out_dir / "segments.zip")
-            except Exception as exc:
-                yield _ndjson({"type": "error", "detail": f"打包失败: {exc}"})
-                return
-            out_files = [
-                {
-                    "name": zip_path.name,
-                    "url": f"/api/download/{req.session_id}/{zip_path.name}",
-                }
-            ]
-        else:
-            out_files = [
-                {
-                    "name": f.name,
-                    "url": f"/api/download/{req.session_id}/{f.name}",
-                }
-                for f in files
-            ]
+        out_files = [
+            {
+                "name": f.name,
+                "url": f"/api/download/{req.session_id}/{f.name}",
+            }
+            for f in files
+        ]
 
         yield _ndjson({"type": "done", "files": out_files})
 
@@ -214,8 +198,7 @@ def download(session_id: str, filename: str) -> FileResponse:
     path = storage.output_dir(session_id) / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail="文件不存在")
-    media = "application/zip" if filename.endswith(".zip") else "audio/aac"
-    return FileResponse(str(path), media_type=media, filename=filename)
+    return FileResponse(str(path), media_type="audio/aac", filename=filename)
 
 
 # ----- 前端静态资源 -----

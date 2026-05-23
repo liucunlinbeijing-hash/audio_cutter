@@ -17,7 +17,6 @@ import subprocess
 import sys
 import time
 import urllib.request
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -324,7 +323,6 @@ def run(page: Page) -> None:
     expected_seg_count = page.locator("#segment-list .segment-row").count()
 
     def s11():
-        page.locator("input[name='package'][value='single']").check()
         with page.expect_response(
             lambda r: r.url.endswith("/api/split"), timeout=60_000
         ) as info:
@@ -363,49 +361,8 @@ def run(page: Page) -> None:
 
     step(12, "单文件下载", page, s12)
 
-    # ---- Step 13: zip 拆分（流式） ----
+    # ---- Step 13: 拖动 marker (best-effort) ----
     def s13():
-        page.locator("input[name='package'][value='zip']").check()
-        with page.expect_response(
-            lambda r: r.url.endswith("/api/split"), timeout=60_000
-        ) as info:
-            page.locator("#btn-split").click()
-        resp = info.value
-        assert resp.status == 200, f"split status={resp.status}"
-        page.wait_for_function(
-            """() => {
-                const b = document.querySelector('#progress-bar');
-                return b && Number(b.value) === 100;
-            }""",
-            timeout=120_000,
-        )
-        rows = page.locator("#download-list .download-row").count()
-        assert rows == 1, f"zip 模式下载列表应只有 1 行，实际 {rows}"
-        name = page.locator("#download-list .download-name").first.text_content()
-        assert name and name.endswith(".zip"), f"文件名 {name!r}"
-        return f"file={name}"
-
-    step(13, "zip 拆分（流式）", page, s13)
-
-    # ---- Step 14: zip 下载 ----
-    def s14():
-        btn = page.locator("#download-list .download-btn").first
-        with page.expect_download(timeout=30_000) as dl_info:
-            btn.click()
-        dl = dl_info.value
-        target = ARTIFACTS / f"zip_{dl.suggested_filename}"
-        dl.save_as(str(target))
-        size = target.stat().st_size
-        assert size > 0, "zip 大小为 0"
-        assert zipfile.is_zipfile(str(target)), "下载的文件不是合法 zip"
-        with zipfile.ZipFile(str(target)) as zf:
-            names = zf.namelist()
-        return f"name={dl.suggested_filename}, size={size}, entries={len(names)}"
-
-    step(14, "zip 下载", page, s14)
-
-    # ---- Step 15: 拖动 marker (best-effort) ----
-    def s15():
         # WaveSurfer v7 region marker 是 #waveform 内的 part="region"
         # 选第一个红色 marker
         markers = page.locator("#waveform [part='region']")
@@ -432,7 +389,7 @@ def run(page: Page) -> None:
         assert before != after, f"拖动后段时间未变化 before={before} after={after}"
         return f"{before} -> {after}"
 
-    step(15, "拖动 marker (best-effort)", page, s15)
+    step(13, "拖动 marker (best-effort)", page, s13)
 
 
 # ---------- main ----------

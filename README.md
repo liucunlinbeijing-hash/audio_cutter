@@ -1,6 +1,6 @@
 # 音频剪辑工具
 
-一个本地运行的 Web 音频剪辑工具：把 AAC / m4a 音频按指定时间段拆成多段，输出 AAC 文件或 zip 压缩包。
+一个本地运行的 Web 音频剪辑工具：把 AAC / m4a 音频按指定时间段拆成多段，输出 AAC 文件。
 
 启动后会自动打开浏览器，所有操作（波形预览、播放、点击切分、拖拽调整、下载）都在网页上完成。
 
@@ -12,8 +12,7 @@
 - **拖拽红色竖线**调整拆分位置；段时间输入框双向同步
 - 直接编辑段时间输入框（支持 `mm:ss` 或纯秒数），自动联动相邻段
 - 删除拆分点 = 把该段并入相邻段
-- 两种下载形态：每段独立下载、或打包成 zip 一键下载
-- 下载列表展示在页面上，用户点击具体文件触发下载（不自动弹下载框）
+- 段独立下载：下载列表展示在页面上，用户点击具体文件触发下载（不自动弹下载框）
 
 ## 架构
 
@@ -92,7 +91,7 @@ python main.py
 3. 重复点击添加更多拆分点（任意两个拆分点之间至少 0.2 秒间隔）
 4. 拖动红色竖线、或直接编辑下方输入框，都可以调整段边界
 5. 单击"播放" / "暂停"控制播放；点击波形也会跳转播放位置
-6. 选"单文件下载"或"打包 zip 下载"→ 点"开始拆分"
+6. 点"开始拆分"，等下载列表生成
 7. 下方出现"下载列表"，**点每行的"下载"按钮**才会触发浏览器下载
 
 ## HTTP API（如果想脚本化调用）
@@ -101,7 +100,7 @@ python main.py
 |---|---|---|
 | `POST` | `/api/upload` | multipart 上传音频，返回 `{session_id, duration_ms, audio_url}` |
 | `GET`  | `/api/audio/{session_id}` | 取上传的原音频（自动识别 MIME） |
-| `POST` | `/api/split` | body: `{session_id, segments:[{start,end},...], package:"single"\|"zip"}`，**响应为 NDJSON 流**（`application/x-ndjson`）：依次推送 `start / loading / loaded / segment / zipping / done / error` 事件，最后一条 `done` 含 `files:[{name,url},...]` |
+| `POST` | `/api/split` | body: `{session_id, segments:[{start,end},...]}`，**响应为 NDJSON 流**（`application/x-ndjson`）：依次推送 `start / loading / loaded / segment / done / error` 事件，最后一条 `done` 含 `files:[{name,url},...]` |
 | `GET`  | `/api/download/{session_id}/{filename}` | 下载拆分输出 |
 
 时间参数统一用浮点秒。

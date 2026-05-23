@@ -1,11 +1,11 @@
 # 测试标准 — 音频剪辑工具
 
-本文件描述本项目唯一一套测试（端到端可用性测试）的执行流程和判定标准。任何对前端或后端的非平凡改动，都应该按本流程跑一遍 `tests/e2e_test.py`，**全部 15 个场景通过**才算可发布。
+本文件描述本项目唯一一套测试（端到端可用性测试）的执行流程和判定标准。任何对前端或后端的非平凡改动，都应该按本流程跑一遍 `tests/e2e_test.py`，**全部 13 个场景通过**才算可发布。
 
 ## 测试范围
 
 - 用 Playwright 驱动 Chromium，模拟用户完整操作（上传 → 切分 → 下载）
-- 覆盖前后端集成、关键 MIME 自适应、WaveSurfer 解码、段编辑、播放控制、两种下载形态
+- 覆盖前后端集成、关键 MIME 自适应、WaveSurfer 解码、段编辑、播放控制、单文件下载
 - **不覆盖**：音频是否真实出声、跨浏览器兼容、性能基准
 
 ## 前置条件
@@ -55,15 +55,13 @@ HEADLESS=1 ./.venv/bin/python tests/e2e_test.py
 | 10 | 暂停 | 再次点击按钮文字回到"播放" |
 | 11 | 单文件拆分（流式） | `/api/split` 返回 200 + `Content-Type: application/x-ndjson`；进度条到达 100%；下载列表行数 == 段数 |
 | 12 | 单文件下载 | 浏览器收到 download；保存到 artifacts，size > 0 |
-| 13 | zip 拆分（流式） | 同 11；列表只有 1 行 `segments.zip` |
-| 14 | zip 下载 | 收到 download，`zipfile.is_zipfile()` 通过，entries 数 == 段数 |
-| 15 | 拖动 marker（best-effort） | 拖动后段时间发生变化；selector 失配时显示 `skip` 不算失败 |
+| 13 | 拖动 marker（best-effort） | 拖动后段时间发生变化；selector 失配时显示 `skip` 不算失败 |
 
-**协议说明**：`/api/split` 自 2026-05 起从一次性 JSON 响应改为 **NDJSON 流**（`application/x-ndjson`，每行一个 JSON 事件：`start / loading / loaded / segment / zipping / done / error`）。测试和前端都按流式处理；4xx 校验错误仍是普通 JSON 响应（不进流）。
+**协议说明**：`/api/split` 自 2026-05 起从一次性 JSON 响应改为 **NDJSON 流**（`application/x-ndjson`，每行一个 JSON 事件：`start / loading / loaded / segment / done / error`）。测试和前端都按流式处理；4xx 校验错误仍是普通 JSON 响应（不进流）。
 
 **判定原则**：
-- 任一关键场景（1-14）失败 → 整次测试 FAIL
-- 场景 15 是 best-effort，`skip` 不视为失败
+- 任一关键场景（1-12）失败 → 整次测试 FAIL
+- 场景 13 是 best-effort，`skip` 不视为失败
 - 关键回归（# 3、# 4）失败必须先修复后再继续别的改动
 
 ## 产物
@@ -77,7 +75,6 @@ HEADLESS=1 ./.venv/bin/python tests/e2e_test.py
 | `console.log` | 浏览器所有 console 输出 + pageerror（**失败时第一时间看这个**） |
 | `network.log` | 所有 HTTP 请求的 `METHOD URL status Content-Type` |
 | `single_segment_*.aac` | 场景 12 实际下载到的文件 |
-| `zip_segments.zip` | 场景 14 实际下载到的 zip |
 
 ## 失败排查指引
 
@@ -89,8 +86,8 @@ HEADLESS=1 ./.venv/bin/python tests/e2e_test.py
 | 4 | 浏览器解码挂住 / 前端没调 `wavesurfer.load()` | `console.log` 搜 `[diag]`、`error`；用 `grep state.wavesurfer.load frontend/app.js` 确认调用还在 |
 | 5-8 | WaveSurfer click/Region 事件没绑或参数变了 | 浏览器开发者工具手动重放，对比 `frontend/app.js` 的事件订阅 |
 | 9-10 | 播放回调 / `#play-time` 更新缺失 | 看 `timeupdate` 事件订阅 |
-| 11-14 | `/api/split`、`/api/download` 路由问题 | `network.log` 看返回码、`backend/app.py` 校验逻辑 |
-| 15 | marker selector 失效 | 升级 WaveSurfer 版本时，DOM 结构可能变化，更新 `[part='region']` 选择器 |
+| 11-12 | `/api/split`、`/api/download` 路由问题 | `network.log` 看返回码、`backend/app.py` 校验逻辑 |
+| 13 | marker selector 失效 | 升级 WaveSurfer 版本时，DOM 结构可能变化，更新 `[part='region']` 选择器 |
 
 ## 增加新场景
 

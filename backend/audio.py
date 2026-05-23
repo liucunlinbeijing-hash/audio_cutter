@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import zipfile
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -73,10 +72,3 @@ def split(
     return files
 
 
-def zip_files(files: list[Path], zip_path: Path) -> Path:
-    """把若干文件打包成 zip。"""
-    zip_path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in files:
-            zf.write(f, arcname=f.name)
-    return zip_path

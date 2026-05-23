@@ -371,17 +371,15 @@ function setProgress(percent, text) {
     if (text !== undefined) progressText.textContent = text;
 }
 
-function progressForSegment(index, total, mode) {
-    // 10% (加载完成) → 90% (zip) 或 100% (single) 之间均匀分配
-    const ceiling = mode === "zip" ? 90 : 100;
-    return 10 + (index / total) * (ceiling - 10);
+function progressForSegment(index, total) {
+    // 10% (加载完成) → 100% 之间均匀分配
+    return 10 + (index / total) * 90;
 }
 
 function handleSplitEvent(event, ctx) {
     switch (event.type) {
         case "start":
             ctx.total = event.total_segments;
-            ctx.mode = event.mode;
             setProgress(0, "准备中...");
             break;
         case "loading":
@@ -392,12 +390,9 @@ function handleSplitEvent(event, ctx) {
             break;
         case "segment":
             setProgress(
-                progressForSegment(event.index, event.total, ctx.mode),
+                progressForSegment(event.index, event.total),
                 `正在导出第 ${event.index}/${event.total} 段...`
             );
-            break;
-        case "zipping":
-            setProgress(90, "打包 zip 中...");
             break;
         case "done":
             setProgress(100, "拆分完成");
@@ -429,7 +424,6 @@ btnSplit.addEventListener("click", async () => {
         return;
     }
 
-    const pkg = document.querySelector('input[name="package"]:checked').value;
     setStatus("");
     btnSplit.disabled = true;
     downloadSection.hidden = true;
@@ -444,7 +438,6 @@ btnSplit.addEventListener("click", async () => {
             body: JSON.stringify({
                 session_id: state.sessionId,
                 segments,
-                package: pkg,
             }),
         });
     } catch (e) {
@@ -462,7 +455,7 @@ btnSplit.addEventListener("click", async () => {
         return;
     }
 
-    const ctx = { total: 0, mode: pkg };
+    const ctx = { total: 0 };
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
