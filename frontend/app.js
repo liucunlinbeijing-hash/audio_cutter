@@ -692,3 +692,15 @@ function formatShort(sec) {
     const s = Math.floor(sec % 60);
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
+
+// ---- PWA Service Worker 注册 ----
+
+// Service Worker 负责把静态资源 + CDN(wavesurfer / ffmpeg core+wasm)缓存
+// 到本地,首次联网完整加载后可离线运行。localhost 和 HTTPS 才会启用。
+if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+        navigator.serviceWorker
+            .register("./sw.js")
+            .catch((err) => console.error("Service Worker 注册失败:", err));
+    });
+}

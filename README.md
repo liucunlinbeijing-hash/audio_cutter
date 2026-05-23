@@ -31,13 +31,17 @@
 ```
 audio_cutter/
 ├── README.md
-├── frontend/
-│   ├── index.html          # 单页 UI（CDN 引入 WaveSurfer + FFmpeg.wasm）
-│   ├── app.js              # WaveSurfer Region 管理、点击切分、FFmpeg.wasm 拆分、下载列表 + 预览
-│   └── style.css
+├── frontend/                # ★ 部署根目录(GitHub Pages 指向这里即可)
+│   ├── index.html           # 单页 UI(CDN 引入 WaveSurfer + FFmpeg.wasm)
+│   ├── app.js               # WaveSurfer Region 管理、点击切分、FFmpeg.wasm 拆分、下载列表 + 预览
+│   ├── style.css
+│   ├── manifest.json        # PWA manifest(name/icons/standalone)
+│   ├── sw.js                # Service Worker(离线缓存核心 + CDN 资源)
+│   ├── icons/               # 主屏图标 192/512(占位,可替换)
+│   └── vendor/              # 本地化的 FFmpeg.wasm worker 脚本(绕 Worker 跨域)
 └── tests/
-    ├── e2e_test.py         # Playwright 端到端测试脚本（16 个场景）
-    └── TEST_STANDARD.md    # 测试标准与执行流程
+    ├── e2e_test.py          # Playwright 端到端测试脚本(16 个场景)
+    └── TEST_STANDARD.md     # 测试标准与执行流程
 ```
 
 运行期产物：
@@ -61,6 +65,48 @@ python3 -m http.server 8765 --directory frontend
 或者用 `npx serve frontend/`、`npx http-server frontend/` 也行。
 
 > 第一次点"开始拆分"会下载 FFmpeg.wasm core (~30MB),后续启动会被浏览器缓存（或 Service Worker 缓存,见后续阶段）。
+
+## 安装到手机(PWA)
+
+工具支持以 **PWA(渐进式 Web 应用)**方式装到手机主屏,无需 App Store,跨 iOS / Android / 桌面一份代码,装好后无地址栏,看起来像原生 App。所有处理仍然在浏览器内本地完成,文件不离开设备。
+
+### 第一步:部署到 GitHub Pages
+
+PWA 要求 HTTPS,本地 `localhost` 之外**必须用 HTTPS 部署**才能在手机上"添加到主屏幕"。最简单方式是 GitHub Pages(免费、自动 HTTPS):
+
+1. 在 GitHub 新建一个仓库,例如 `audio-cutter`
+2. 在本地把 `frontend/` 内容推上去:
+   ```bash
+   cd frontend
+   git init -b main
+   git add .
+   git commit -m "deploy"
+   git remote add origin git@github.com:<your-user>/audio-cutter.git
+   git push -u origin main
+   ```
+   或者**部署整个仓库,把 Pages 指向 `/frontend` 子目录**(下一步选)
+3. 进入仓库 GitHub 网页 → Settings → Pages
+4. Source 选 `Deploy from a branch` → Branch 选 `main` → 文件夹选 `/frontend`(或 `/(root)`,如果你只推了 frontend 内容)→ Save
+5. 等 1-3 分钟,页面顶部会显示 `Your site is live at https://<your-user>.github.io/audio-cutter/`
+
+### 第二步:手机安装
+
+**Android Chrome**:
+1. 用手机 Chrome 打开上面那个 HTTPS 地址
+2. 浏览器底部/菜单会自动弹出"安装应用"或"添加到主屏幕"
+3. 点击安装,主屏多出一个图标,打开后无地址栏
+
+**iOS Safari**:
+1. 用手机 Safari 打开上面那个 HTTPS 地址(**必须 Safari,Chrome iOS 版不支持安装**)
+2. 点底部分享按钮(方框+向上箭头)
+3. 列表里选"添加到主屏幕" → 改个名字 → "添加"
+4. 主屏多出一个图标,打开后无地址栏
+
+### 离线说明
+
+首次联网完整加载后(完成一次拆分让 Service Worker 缓存住 FFmpeg core + wasm),后续即使断网也能完整使用 —— 选文件、拆分、预览、下载全部走本地缓存。
+
+> 想换图标:替换 `frontend/icons/icon-192.png` 和 `icon-512.png` 即可,目前是占位"波形+剪刀"图案。
 
 ## 使用流程
 
@@ -93,4 +139,5 @@ HEADLESS=1 ./.venv/bin/python tests/e2e_test.py  # 无头模式
 - 主波形用浏览器原生解码 `URL.createObjectURL(file)`，依赖 MediaSource 自动嗅探格式
 - 拆分用 FFmpeg.wasm 的 `-c copy` 流复制（不重编码），AAC 帧独立可解码，切点无需对齐关键帧
 - 输出格式固定 AAC ADTS（`-f adts`，新版 ffmpeg 不再支持裸 `aac` muxer）
-- WaveSurfer + FFmpeg 资源通过 CDN 加载，首次需联网（后续会接 Service Worker 离线缓存）
+- WaveSurfer + FFmpeg 资源通过 CDN 加载,首次需联网,后续由 Service Worker(`frontend/sw.js`)缓存,可离线运行
+- FFmpeg.wasm v0.12 UMD + 纯 CDN 加载有两个坑:Worker constructor 跨域会抛 SecurityError,且 module worker 里 `importScripts` 对 UMD core 失败。解法是 worker 脚本本地化(`vendor/ffmpeg-worker.js`)+ coreURL 用 ESM 版本
