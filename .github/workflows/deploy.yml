@@ -1,0 +1,44 @@
+# 把 frontend/ 子目录部署到 GitHub Pages
+# GitHub Pages 的 "legacy" API 只支持 / 或 /docs 作为部署目录,无法指向 /frontend,
+# 所以用 Actions 自定义打包:把 frontend/ 作为 artifact 上传,再 deploy 到 Pages
+
+name: Deploy PWA to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  # 也允许在 Actions 页面手动触发
+  workflow_dispatch:
+
+# Pages 部署需要的最小权限集
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时刻只跑一个部署,排队的取消(不打断进行中的那一个)
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload frontend/ as artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./frontend
+
+      - name: Deploy to Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

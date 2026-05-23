@@ -72,22 +72,17 @@ python3 -m http.server 8765 --directory frontend
 
 ### 第一步:部署到 GitHub Pages
 
-PWA 要求 HTTPS,本地 `localhost` 之外**必须用 HTTPS 部署**才能在手机上"添加到主屏幕"。最简单方式是 GitHub Pages(免费、自动 HTTPS):
+PWA 要求 HTTPS,本地 `localhost` 之外**必须用 HTTPS 部署**才能在手机上"添加到主屏幕"。本仓库已经配好 GitHub Actions(`.github/workflows/deploy.yml`),只需推送即自动部署:
 
-1. 在 GitHub 新建一个仓库,例如 `audio-cutter`
-2. 在本地把 `frontend/` 内容推上去:
+1. 把本仓库推到你的 GitHub:
    ```bash
-   cd frontend
-   git init -b main
-   git add .
-   git commit -m "deploy"
-   git remote add origin git@github.com:<your-user>/audio-cutter.git
-   git push -u origin main
+   gh repo create audio_cutter --public --source=. --remote=origin --push
    ```
-   或者**部署整个仓库,把 Pages 指向 `/frontend` 子目录**(下一步选)
-3. 进入仓库 GitHub 网页 → Settings → Pages
-4. Source 选 `Deploy from a branch` → Branch 选 `main` → 文件夹选 `/frontend`(或 `/(root)`,如果你只推了 frontend 内容)→ Save
-5. 等 1-3 分钟,页面顶部会显示 `Your site is live at https://<your-user>.github.io/audio-cutter/`
+   (或在 GitHub 网页新建仓库,然后 `git remote add origin ... && git push -u origin main`)
+2. **首次**只需进入 GitHub 仓库网页 → Settings → Pages → Source 选 `GitHub Actions`(也可以由 Actions 首次跑时自动启用)
+3. 每次 `git push` 到 `main` 后,Actions workflow 会自动把 `frontend/` 打包部署到 Pages,1-2 分钟后页面 Settings → Pages 顶部会显示 `Your site is live at https://<your-user>.github.io/audio_cutter/`
+
+> Pages 原生只支持把仓库根目录或 `/docs` 部署为站点,**不能指向任意子目录**;所以本项目用 GitHub Actions 自定义 workflow(把 `frontend/` 作为 artifact 上传后 deploy)。这是 2024+ 官方推荐的部署形态。
 
 ### 第二步:手机安装
 
