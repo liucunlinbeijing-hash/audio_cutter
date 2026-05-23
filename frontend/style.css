@@ -260,8 +260,7 @@ code {
 /* 下载列表 */
 .download-row {
     display: flex;
-    align-items: center;
-    gap: 12px;
+    flex-direction: column;
     padding: 8px 0;
     border-bottom: 1px dashed #eef0f4;
 }
@@ -270,14 +269,37 @@ code {
     border-bottom: none;
 }
 
+.download-row-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .download-name {
+    flex: 1;
     font-size: 14px;
     color: #333;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+.mini-time {
+    font-variant-numeric: tabular-nums;
+}
+
+.mini-play-btn,
+.preview-btn {
+    background: #e3e7ee;
+    color: #555;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
+.mini-play-btn:hover:not(:disabled),
+.preview-btn:hover:not(:disabled) {
+    background: #d0d6de;
+}
+
 .download-btn {
-    margin-left: auto;
     background: #4caf50;
     padding: 4px 14px;
     font-size: 13px;
@@ -285,4 +307,12 @@ code {
 
 .download-btn:hover:not(:disabled) {
     background: #43a047;
+}
+
+/* 下载行内嵌的 mini 预览波形 */
+.mini-waveform {
+    margin-top: 8px;
+    background: #fafbfc;
+    border-radius: 6px;
+    border: 1px solid #e5e8ec;
 }

@@ -1,11 +1,11 @@
 # 测试标准 — 音频剪辑工具
 
-本文件描述本项目唯一一套测试（端到端可用性测试）的执行流程和判定标准。任何对前端或后端的非平凡改动，都应该按本流程跑一遍 `tests/e2e_test.py`，**全部 13 个场景通过**才算可发布。
+本文件描述本项目唯一一套测试（端到端可用性测试）的执行流程和判定标准。任何对前端或后端的非平凡改动，都应该按本流程跑一遍 `tests/e2e_test.py`，**全部 16 个场景通过**才算可发布（含 2 个 best-effort 场景，`skip` 不算失败）。
 
 ## 测试范围
 
-- 用 Playwright 驱动 Chromium，模拟用户完整操作（上传 → 切分 → 下载）
-- 覆盖前后端集成、关键 MIME 自适应、WaveSurfer 解码、段编辑、播放控制、单文件下载
+- 用 Playwright 驱动 Chromium，模拟用户完整操作（上传 → 切分 → 下载 → 预览）
+- 覆盖前后端集成、关键 MIME 自适应、WaveSurfer 解码、段编辑、播放控制、单文件下载、下载列表内 mini 波形预览
 - **不覆盖**：音频是否真实出声、跨浏览器兼容、性能基准
 
 ## 前置条件
@@ -56,13 +56,16 @@ HEADLESS=1 ./.venv/bin/python tests/e2e_test.py
 | 11 | 单文件拆分（流式） | `/api/split` 返回 200 + `Content-Type: application/x-ndjson`；进度条到达 100%；下载列表行数 == 段数 |
 | 12 | 单文件下载 | 浏览器收到 download；保存到 artifacts，size > 0 |
 | 13 | 拖动 marker（best-effort） | 拖动后段时间发生变化；selector 失配时显示 `skip` 不算失败 |
+| 14 | **预览展开 + mini 波形渲染（关键回归）** | 点首行 `.preview-btn`，`.mini-waveform` hidden 变 false 且容器内出现 `<canvas>`；`mini-play-btn` 30 秒内解锁 |
+| 15 | **mini 播放 / 暂停** | 点 `mini-play-btn` → 文字变"暂停" → 再点变"播放" |
+| 16 | mini 播放互斥（best-effort） | 第 1 行播放中，展开并点第 2 行 mini-play-btn → 第 1 行 `mini-play-btn` 自动变回"播放" |
 
 **协议说明**：`/api/split` 自 2026-05 起从一次性 JSON 响应改为 **NDJSON 流**（`application/x-ndjson`，每行一个 JSON 事件：`start / loading / loaded / segment / done / error`）。测试和前端都按流式处理；4xx 校验错误仍是普通 JSON 响应（不进流）。
 
 **判定原则**：
-- 任一关键场景（1-12）失败 → 整次测试 FAIL
-- 场景 13 是 best-effort，`skip` 不视为失败
-- 关键回归（# 3、# 4）失败必须先修复后再继续别的改动
+- 任一关键场景（1-12、14、15）失败 → 整次测试 FAIL
+- 场景 13、16 是 best-effort，`skip` 不视为失败
+- 关键回归（# 3、# 4、# 14）失败必须先修复后再继续别的改动 —— # 14 验证 mini-WaveSurfer 实例被显式 `load()` 触发渲染（吸取主波形漏 `wavesurfer.load()` 的历史教训）
 
 ## 产物
 
@@ -88,6 +91,9 @@ HEADLESS=1 ./.venv/bin/python tests/e2e_test.py
 | 9-10 | 播放回调 / `#play-time` 更新缺失 | 看 `timeupdate` 事件订阅 |
 | 11-12 | `/api/split`、`/api/download` 路由问题 | `network.log` 看返回码、`backend/app.py` 校验逻辑 |
 | 13 | marker selector 失效 | 升级 WaveSurfer 版本时，DOM 结构可能变化，更新 `[part='region']` 选择器 |
+| 14 | mini 波形不渲染 | `console.log` 搜 WaveSurfer error；用 `grep "ws.load(file.url)" frontend/app.js` 确认 `createMiniPlayer` 还在显式 load |
+| 15 | mini 播放按钮不响应 | 检查 `ws.on("play"/"pause")` 订阅、`mini-play-btn` click 绑定 |
+| 16 | 互斥未触发 | 检查 `pauseOthers()` 是否在 mini 的 `play` 事件回调内被调用 |
 
 ## 增加新场景
 

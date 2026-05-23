@@ -42,6 +42,8 @@ const state = {
     // 拆分点的 region 列表，每项 { id, time, region }；按 time 升序保持
     splits: [],
     silent: false,
+    // 下载列表中的 mini-WaveSurfer 实例列表，用于互斥暂停 + 批量销毁
+    miniPlayers: [],
 };
 
 // ---- 元素引用 ----
@@ -106,6 +108,8 @@ fileInput.addEventListener("change", async () => {
 // ---- WaveSurfer 初始化 ----
 
 function initWaveSurfer(audioUrl) {
+    // 换主音频时,旧段对应的 mini 预览全部失效,先清掉
+    destroyAllMiniPlayers();
     if (state.wavesurfer) {
         state.wavesurfer.destroy();
         state.wavesurfer = null;
@@ -142,7 +146,13 @@ function initWaveSurfer(audioUrl) {
         btnSplit.disabled = false;
     });
     state.wavesurfer.on("timeupdate", updatePlayTime);
-    state.wavesurfer.on("play", () => (btnPlay.textContent = "暂停"));
+    state.wavesurfer.on("play", () => {
+        btnPlay.textContent = "暂停";
+        // 主波形开播时暂停所有 mini,保证同一时刻只一段在响
+        state.miniPlayers.forEach((m) => {
+            if (m.isPlaying()) m.pause();
+        });
+    });
     state.wavesurfer.on("pause", () => (btnPlay.textContent = "播放"));
     state.wavesurfer.on("finish", () => (btnPlay.textContent = "播放"));
 
@@ -495,21 +505,53 @@ btnSplit.addEventListener("click", async () => {
 // ---- 下载列表 ----
 
 function showDownloadList(files) {
+    // 进入新一轮拆分,清掉旧的 mini 实例,避免内存泄漏
+    destroyAllMiniPlayers();
     downloadList.innerHTML = "";
     for (const f of files) {
         const row = document.createElement("div");
         row.className = "download-row";
+        row.dataset.name = f.name;
+
+        const head = document.createElement("div");
+        head.className = "download-row-head";
 
         const nameEl = document.createElement("span");
         nameEl.className = "download-name";
         nameEl.textContent = f.name;
-        row.appendChild(nameEl);
+        head.appendChild(nameEl);
 
-        const btn = document.createElement("button");
-        btn.className = "download-btn";
-        btn.textContent = "下载";
-        btn.addEventListener("click", () => triggerDownload(f));
-        row.appendChild(btn);
+        const timeEl = document.createElement("span");
+        timeEl.className = "mini-time muted";
+        timeEl.textContent = "00:00 / 00:00";
+        timeEl.hidden = true;
+        head.appendChild(timeEl);
+
+        const playBtn = document.createElement("button");
+        playBtn.className = "mini-play-btn";
+        playBtn.textContent = "播放";
+        playBtn.hidden = true;
+        playBtn.disabled = true;
+        head.appendChild(playBtn);
+
+        const previewBtn = document.createElement("button");
+        previewBtn.className = "preview-btn";
+        previewBtn.textContent = "预览";
+        previewBtn.addEventListener("click", () => togglePreview(row, f));
+        head.appendChild(previewBtn);
+
+        const dlBtn = document.createElement("button");
+        dlBtn.className = "download-btn";
+        dlBtn.textContent = "下载";
+        dlBtn.addEventListener("click", () => triggerDownload(f));
+        head.appendChild(dlBtn);
+
+        row.appendChild(head);
+
+        const miniDiv = document.createElement("div");
+        miniDiv.className = "mini-waveform";
+        miniDiv.hidden = true;
+        row.appendChild(miniDiv);
 
         downloadList.appendChild(row);
     }
@@ -523,4 +565,107 @@ function triggerDownload(file) {
     document.body.appendChild(a);
     a.click();
     a.remove();
+}
+
+// ---- 下载列表内的预览(mini WaveSurfer) ----
+
+function togglePreview(row, file) {
+    const miniDiv = row.querySelector(".mini-waveform");
+    const previewBtn = row.querySelector(".preview-btn");
+    if (!row._ws) {
+        // 首次:创建 mini 实例并展开
+        miniDiv.hidden = false;
+        previewBtn.textContent = "收起";
+        createMiniPlayer(row, file);
+        return;
+    }
+    // 已有实例,纯折叠/展开,不销毁(再次展开瞬时显示,无需重新 load)
+    if (miniDiv.hidden) {
+        miniDiv.hidden = false;
+        previewBtn.textContent = "收起";
+    } else {
+        if (row._ws.isPlaying()) row._ws.pause();
+        miniDiv.hidden = true;
+        previewBtn.textContent = "预览";
+    }
+}
+
+function createMiniPlayer(row, file) {
+    const miniDiv = row.querySelector(".mini-waveform");
+    const playBtn = row.querySelector(".mini-play-btn");
+    const timeEl = row.querySelector(".mini-time");
+    const ws = WaveSurfer.create({
+        container: miniDiv,
+        height: 60,
+        waveColor: "#c8d6e5",
+        progressColor: "#4a90d9",
+        cursorColor: "#666",
+        cursorWidth: 1,
+        barWidth: 2,
+        barGap: 1,
+    });
+    row._ws = ws;
+    state.miniPlayers.push(ws);
+
+    // v7 对部分 AAC/m4a 变体只触发 decode 或只触发 ready,双订阅兜底
+    let unlocked = false;
+    const unlock = () => {
+        if (unlocked) return;
+        unlocked = true;
+        playBtn.hidden = false;
+        playBtn.disabled = false;
+        timeEl.hidden = false;
+        timeEl.textContent = `${formatShort(0)} / ${formatShort(ws.getDuration())}`;
+    };
+    ws.on("ready", unlock);
+    ws.on("decode", unlock);
+    ws.on("play", () => {
+        playBtn.textContent = "暂停";
+        pauseOthers(ws);
+    });
+    ws.on("pause", () => {
+        playBtn.textContent = "播放";
+    });
+    ws.on("finish", () => {
+        playBtn.textContent = "播放";
+    });
+    ws.on("timeupdate", () => {
+        timeEl.textContent =
+            `${formatShort(ws.getCurrentTime())} / ${formatShort(ws.getDuration())}`;
+    });
+    ws.on("error", (err) => {
+        console.error("mini WaveSurfer error:", err);
+    });
+
+    playBtn.addEventListener("click", () => ws.playPause());
+
+    // 显式 load —— 漏掉这行会一直 disabled
+    ws.load(file.url);
+}
+
+function pauseOthers(self) {
+    state.miniPlayers.forEach((m) => {
+        if (m !== self && m.isPlaying()) m.pause();
+    });
+    if (state.wavesurfer && state.wavesurfer.isPlaying()) {
+        state.wavesurfer.pause();
+    }
+}
+
+function destroyAllMiniPlayers() {
+    for (const ws of state.miniPlayers) {
+        try {
+            ws.destroy();
+        } catch (e) {
+            console.warn("销毁 mini WaveSurfer 失败:", e);
+        }
+    }
+    state.miniPlayers = [];
+}
+
+function formatShort(sec) {
+    if (!Number.isFinite(sec) || sec < 0) sec = 0;
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }

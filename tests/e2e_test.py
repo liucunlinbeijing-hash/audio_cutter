@@ -391,6 +391,84 @@ def run(page: Page) -> None:
 
     step(13, "拖动 marker (best-effort)", page, s13)
 
+    # ---- Step 14: 点击预览按钮展开 mini 波形 ----
+    def s14():
+        rows = page.locator("#download-list .download-row")
+        assert rows.count() >= 1, "下载列表为空"
+        first_row = rows.first
+        first_row.locator(".preview-btn").click()
+        # 容器从 hidden 变可见
+        page.wait_for_selector(
+            "#download-list .download-row:first-child .mini-waveform:not([hidden])",
+            timeout=5_000,
+        )
+        # WaveSurfer ready/decode 任一触发 → mini-play-btn 解锁;
+        # 这是 "实例创建 + AAC 解码完成" 的端到端证据,比探 canvas DOM 更可靠
+        page.wait_for_function(
+            """() => {
+                const b = document.querySelector(
+                    '#download-list .download-row:first-child .mini-play-btn'
+                );
+                return b && !b.hidden && !b.disabled;
+            }""",
+            timeout=30_000,
+        )
+        btn_text = (first_row.locator(".mini-play-btn").text_content() or "").strip()
+        return f"mini-play-btn={btn_text!r}"
+
+    step(14, "预览展开 + mini 波形渲染", page, s14)
+
+    # ---- Step 15: mini 播放/暂停 ----
+    def s15():
+        first_row = page.locator("#download-list .download-row").first
+        play_btn = first_row.locator(".mini-play-btn")
+        play_btn.click()
+        page.wait_for_timeout(1_200)
+        t1 = (play_btn.text_content() or "").strip()
+        assert t1 == "暂停", f"点击后按钮应为 暂停,实际 {t1!r}"
+        play_btn.click()
+        page.wait_for_timeout(500)
+        t2 = (play_btn.text_content() or "").strip()
+        assert t2 == "播放", f"再次点击后按钮应为 播放,实际 {t2!r}"
+        return f"{t1} -> {t2}"
+
+    step(15, "mini 播放/暂停", page, s15)
+
+    # ---- Step 16: 互斥(best-effort) ----
+    def s16():
+        rows = page.locator("#download-list .download-row")
+        if rows.count() < 2:
+            return "skip: 段不足 2"
+        # 第 1 行先开播
+        row1 = rows.nth(0)
+        row1_play = row1.locator(".mini-play-btn")
+        if (row1_play.text_content() or "").strip() != "暂停":
+            row1_play.click()
+            page.wait_for_timeout(600)
+        assert (row1_play.text_content() or "").strip() == "暂停", (
+            "第 1 行未进入播放状态"
+        )
+        # 展开第 2 行并播放
+        row2 = rows.nth(1)
+        row2.locator(".preview-btn").click()
+        page.wait_for_function(
+            """() => {
+                const b = document.querySelectorAll(
+                    '#download-list .download-row'
+                )[1]?.querySelector('.mini-play-btn');
+                return b && !b.hidden && !b.disabled;
+            }""",
+            timeout=30_000,
+        )
+        row2.locator(".mini-play-btn").click()
+        page.wait_for_timeout(800)
+        # 第 1 行应自动暂停
+        t1 = (row1_play.text_content() or "").strip()
+        assert t1 == "播放", f"第 2 行播放后第 1 行应自动暂停,实际 {t1!r}"
+        return "row1 自动暂停"
+
+    step(16, "播放互斥 (best-effort)", page, s16)
+
 
 # ---------- main ----------
 
