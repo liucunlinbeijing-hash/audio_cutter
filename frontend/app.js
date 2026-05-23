@@ -1,0 +1,533 @@
+// 音频剪辑工具 - 前端业务逻辑
+// 交互模型：点击波形添加拆分点；N 个拆分点把音频划分为 N+1 段
+
+// ---- 时间格式工具 ----
+
+function parseTime(text) {
+    const s = String(text || "").trim();
+    if (!s) return NaN;
+    if (s.includes(":")) {
+        const parts = s.split(":");
+        if (parts.length !== 2) return NaN;
+        const m = parseInt(parts[0], 10);
+        const sec = parseFloat(parts[1]);
+        if (Number.isNaN(m) || Number.isNaN(sec)) return NaN;
+        return m * 60 + sec;
+    }
+    const v = parseFloat(s);
+    return Number.isNaN(v) ? NaN : v;
+}
+
+function formatTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds - h * 3600 - m * 60;
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const padS = (n) => n.toFixed(2).padStart(5, "0");
+    if (h > 0) return `${pad2(h)}:${pad2(m)}:${padS(s)}`;
+    return `${pad2(m)}:${padS(s)}`;
+}
+
+// ---- 全局状态 ----
+
+// 拆分点之间不能太接近，避免误触
+const MIN_GAP_SEC = 0.2;
+
+const state = {
+    sessionId: null,
+    durationSec: 0,
+    wavesurfer: null,
+    regionsPlugin: null,
+    // 拆分点的 region 列表，每项 { id, time, region }；按 time 升序保持
+    splits: [],
+    silent: false,
+};
+
+// ---- 元素引用 ----
+
+const $ = (sel) => document.querySelector(sel);
+const fileInput = $("#file-input");
+const fileName = $("#file-name");
+const fileDuration = $("#file-duration");
+const btnPlay = $("#btn-play");
+const playTime = $("#play-time");
+const segmentList = $("#segment-list");
+const btnSplit = $("#btn-split");
+const statusEl = $("#status");
+const downloadSection = $("#download-section");
+const downloadList = $("#download-list");
+const progressSection = $("#progress-section");
+const progressBar = $("#progress-bar");
+const progressPercent = $("#progress-percent");
+const progressText = $("#progress-text");
+
+function setStatus(msg, kind = "") {
+    statusEl.textContent = msg || "";
+    statusEl.className = "status" + (kind ? " " + kind : "");
+}
+
+// ---- 上传 ----
+
+fileInput.addEventListener("change", async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+
+    fileName.textContent = file.name;
+    fileDuration.textContent = "";
+    setStatus("正在上传并解析...");
+    btnPlay.disabled = true;
+    btnSplit.disabled = true;
+    downloadSection.hidden = true;
+
+    const fd = new FormData();
+    fd.append("file", file);
+    let resp;
+    try {
+        resp = await fetch("/api/upload", { method: "POST", body: fd });
+    } catch (e) {
+        setStatus("上传失败: " + e.message, "err");
+        return;
+    }
+    if (!resp.ok) {
+        const detail = await resp.json().catch(() => ({ detail: resp.statusText }));
+        setStatus("上传失败: " + (detail.detail || resp.statusText), "err");
+        return;
+    }
+    const data = await resp.json();
+    state.sessionId = data.session_id;
+    state.durationSec = data.duration_ms / 1000.0;
+    fileDuration.textContent = "时长: " + formatTime(state.durationSec);
+
+    resetSplits();
+    initWaveSurfer(data.audio_url);
+});
+
+// ---- WaveSurfer 初始化 ----
+
+function initWaveSurfer(audioUrl) {
+    if (state.wavesurfer) {
+        state.wavesurfer.destroy();
+        state.wavesurfer = null;
+        state.regionsPlugin = null;
+    }
+    const regions = WaveSurfer.Regions.create();
+    state.regionsPlugin = regions;
+    state.wavesurfer = WaveSurfer.create({
+        container: "#waveform",
+        waveColor: "#9bbce0",
+        progressColor: "#4a90d9",
+        cursorColor: "#222",
+        height: 120,
+        plugins: [regions],
+    });
+
+    // 用 decode 和 ready 双重保险：浏览器对某些 AAC/m4a 变体只触发其中之一
+    let unlocked = false;
+    const unlock = () => {
+        if (unlocked) return;
+        unlocked = true;
+        btnPlay.disabled = false;
+        btnSplit.disabled = false;
+        updatePlayTime();
+        renderSegments();
+        setStatus("音频加载成功，点击波形即可添加拆分点", "ok");
+    };
+    state.wavesurfer.on("decode", unlock);
+    state.wavesurfer.on("ready", unlock);
+    state.wavesurfer.on("error", (err) => {
+        console.error("WaveSurfer error:", err);
+        setStatus("波形加载失败: " + (err && err.message ? err.message : err), "err");
+        // 即使波形渲染失败，后端仍能拆分，所以允许用户继续操作
+        btnSplit.disabled = false;
+    });
+    state.wavesurfer.on("timeupdate", updatePlayTime);
+    state.wavesurfer.on("play", () => (btnPlay.textContent = "暂停"));
+    state.wavesurfer.on("pause", () => (btnPlay.textContent = "播放"));
+    state.wavesurfer.on("finish", () => (btnPlay.textContent = "播放"));
+
+    // 点击波形 = 添加拆分点
+    state.wavesurfer.on("click", (relativeX) => {
+        if (state.silent) return;
+        const t = relativeX * state.durationSec;
+        addSplitPoint(t);
+    });
+
+    // 拖拽 region（拆分点标记）→ 更新对应时间
+    regions.on("region-updated", (region) => {
+        if (state.silent) return;
+        onMarkerDragged(region);
+    });
+
+    // 触发加载
+    state.wavesurfer.load(audioUrl);
+}
+
+function updatePlayTime() {
+    if (!state.wavesurfer) return;
+    const cur = state.wavesurfer.getCurrentTime();
+    playTime.textContent = `${formatTime(cur)} / ${formatTime(state.durationSec)}`;
+}
+
+btnPlay.addEventListener("click", () => {
+    if (!state.wavesurfer) return;
+    state.wavesurfer.playPause();
+});
+
+// ---- 拆分点管理 ----
+
+function resetSplits() {
+    state.splits = [];
+    segmentList.innerHTML = "";
+}
+
+function findSplitNeighbors(t, excludeId = null) {
+    // 返回 t 在已有拆分点中的左右邻居时间，用于范围限制
+    let prev = 0;
+    let next = state.durationSec;
+    for (const s of state.splits) {
+        if (s.id === excludeId) continue;
+        if (s.time < t && s.time > prev) prev = s.time;
+        if (s.time > t && s.time < next) next = s.time;
+    }
+    return { prev, next };
+}
+
+function addSplitPoint(t) {
+    if (t <= MIN_GAP_SEC || t >= state.durationSec - MIN_GAP_SEC) {
+        setStatus("拆分点不能太靠近音频起止", "err");
+        return;
+    }
+    // 与已有拆分点过近则忽略
+    for (const s of state.splits) {
+        if (Math.abs(s.time - t) < MIN_GAP_SEC) {
+            setStatus("拆分点之间至少要相距 " + MIN_GAP_SEC + " 秒", "err");
+            return;
+        }
+    }
+    const region = state.regionsPlugin.addRegion({
+        start: t,
+        end: t,
+        color: "rgba(217, 83, 79, 0.9)",
+        drag: true,
+        resize: false,
+    });
+    state.splits.push({ id: region.id, time: t, region });
+    sortSplits();
+    renderSegments();
+    setStatus("");
+}
+
+function removeSplitPoint(id) {
+    const idx = state.splits.findIndex((s) => s.id === id);
+    if (idx === -1) return;
+    state.silent = true;
+    try {
+        state.splits[idx].region.remove();
+    } catch (_) {}
+    state.silent = false;
+    state.splits.splice(idx, 1);
+    renderSegments();
+}
+
+function sortSplits() {
+    state.splits.sort((a, b) => a.time - b.time);
+}
+
+function onMarkerDragged(region) {
+    const item = state.splits.find((s) => s.id === region.id);
+    if (!item) return;
+    const { prev, next } = findSplitNeighbors(region.start, region.id);
+    let t = region.start;
+    // 限位
+    const min = prev + MIN_GAP_SEC;
+    const max = next - MIN_GAP_SEC;
+    if (t < min || t > max) {
+        t = Math.min(Math.max(t, min), max);
+        state.silent = true;
+        region.setOptions({ start: t, end: t });
+        state.silent = false;
+    }
+    item.time = t;
+    sortSplits();
+    renderSegments();
+}
+
+// ---- 段列表渲染 ----
+
+function getBoundaries() {
+    return [0, ...state.splits.map((s) => s.time), state.durationSec];
+}
+
+function renderSegments() {
+    segmentList.innerHTML = "";
+    const bounds = getBoundaries();
+    for (let i = 0; i < bounds.length - 1; i++) {
+        const startSec = bounds[i];
+        const endSec = bounds[i + 1];
+        const row = document.createElement("div");
+        row.className = "segment-row";
+
+        const indexEl = document.createElement("span");
+        indexEl.className = "segment-index";
+        indexEl.textContent = `第 ${i + 1} 段`;
+        row.appendChild(indexEl);
+
+        // 起始时间输入（第 1 段固定为 0，不可编辑）
+        const startInput = document.createElement("input");
+        startInput.type = "text";
+        startInput.value = formatTime(startSec);
+        if (i === 0) {
+            startInput.readOnly = true;
+        } else {
+            // 对应左边的拆分点
+            const leftSplit = state.splits[i - 1];
+            startInput.addEventListener("change", () => {
+                applyBoundaryEdit(leftSplit.id, startInput.value);
+            });
+        }
+        row.appendChild(startInput);
+
+        const sep = document.createElement("span");
+        sep.className = "sep";
+        sep.textContent = "~";
+        row.appendChild(sep);
+
+        // 结束时间输入（最后一段固定为总时长，不可编辑）
+        const endInput = document.createElement("input");
+        endInput.type = "text";
+        endInput.value = formatTime(endSec);
+        if (i === bounds.length - 2) {
+            endInput.readOnly = true;
+        } else {
+            const rightSplit = state.splits[i];
+            endInput.addEventListener("change", () => {
+                applyBoundaryEdit(rightSplit.id, endInput.value);
+            });
+        }
+        row.appendChild(endInput);
+
+        // 删除按钮：删除该段对应的"右边"拆分点（最后一段则删左边）
+        const delBtn = document.createElement("button");
+        delBtn.className = "del-btn";
+        delBtn.textContent = "删除";
+        const isOnlySegment = state.splits.length === 0;
+        if (isOnlySegment) {
+            delBtn.disabled = true;
+            delBtn.title = "没有拆分点可删除";
+        } else {
+            delBtn.addEventListener("click", () => {
+                const splitToRemove =
+                    i < state.splits.length ? state.splits[i] : state.splits[i - 1];
+                removeSplitPoint(splitToRemove.id);
+            });
+        }
+        row.appendChild(delBtn);
+
+        segmentList.appendChild(row);
+    }
+}
+
+function applyBoundaryEdit(splitId, text) {
+    const item = state.splits.find((s) => s.id === splitId);
+    if (!item) return;
+    const v = parseTime(text);
+    if (Number.isNaN(v)) {
+        setStatus("时间格式错误：" + text, "err");
+        renderSegments();
+        return;
+    }
+    const { prev, next } = findSplitNeighbors(item.time, splitId);
+    const min = prev + MIN_GAP_SEC;
+    const max = next - MIN_GAP_SEC;
+    if (v < min || v > max) {
+        setStatus(
+            `时间需在 ${formatTime(min)} ~ ${formatTime(max)} 之间`,
+            "err"
+        );
+        renderSegments();
+        return;
+    }
+    state.silent = true;
+    item.region.setOptions({ start: v, end: v });
+    state.silent = false;
+    item.time = v;
+    sortSplits();
+    renderSegments();
+    setStatus("");
+}
+
+// ---- 拆分（NDJSON 流） ----
+
+function resetProgressUI() {
+    progressSection.hidden = false;
+    setProgress(0, "准备中...");
+}
+
+function setProgress(percent, text) {
+    const p = Math.max(0, Math.min(100, Math.round(percent)));
+    progressBar.value = p;
+    progressPercent.textContent = p + "%";
+    if (text !== undefined) progressText.textContent = text;
+}
+
+function progressForSegment(index, total, mode) {
+    // 10% (加载完成) → 90% (zip) 或 100% (single) 之间均匀分配
+    const ceiling = mode === "zip" ? 90 : 100;
+    return 10 + (index / total) * (ceiling - 10);
+}
+
+function handleSplitEvent(event, ctx) {
+    switch (event.type) {
+        case "start":
+            ctx.total = event.total_segments;
+            ctx.mode = event.mode;
+            setProgress(0, "准备中...");
+            break;
+        case "loading":
+            setProgress(5, "加载音频中...");
+            break;
+        case "loaded":
+            setProgress(10, "音频加载完成");
+            break;
+        case "segment":
+            setProgress(
+                progressForSegment(event.index, event.total, ctx.mode),
+                `正在导出第 ${event.index}/${event.total} 段...`
+            );
+            break;
+        case "zipping":
+            setProgress(90, "打包 zip 中...");
+            break;
+        case "done":
+            setProgress(100, "拆分完成");
+            showDownloadList(event.files);
+            setStatus(
+                `拆分完成，共 ${event.files.length} 个文件，请点击下方按钮下载`,
+                "ok"
+            );
+            break;
+        case "error":
+            setProgress(progressBar.value, "出错：" + event.detail);
+            setStatus("拆分失败: " + event.detail, "err");
+            break;
+    }
+}
+
+btnSplit.addEventListener("click", async () => {
+    if (!state.sessionId) {
+        setStatus("请先上传文件", "err");
+        return;
+    }
+    const bounds = getBoundaries();
+    const segments = [];
+    for (let i = 0; i < bounds.length - 1; i++) {
+        segments.push({ start: bounds[i], end: bounds[i + 1] });
+    }
+    if (segments.length === 0) {
+        setStatus("没有可拆分的段", "err");
+        return;
+    }
+
+    const pkg = document.querySelector('input[name="package"]:checked').value;
+    setStatus("");
+    btnSplit.disabled = true;
+    downloadSection.hidden = true;
+    downloadList.innerHTML = "";
+    resetProgressUI();
+
+    let resp;
+    try {
+        resp = await fetch("/api/split", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                session_id: state.sessionId,
+                segments,
+                package: pkg,
+            }),
+        });
+    } catch (e) {
+        setStatus("拆分请求失败: " + e.message, "err");
+        progressSection.hidden = true;
+        btnSplit.disabled = false;
+        return;
+    }
+    if (!resp.ok) {
+        // 校验失败走 4xx，不进流
+        const detail = await resp.json().catch(() => ({ detail: resp.statusText }));
+        setStatus("拆分失败: " + (detail.detail || resp.statusText), "err");
+        progressSection.hidden = true;
+        btnSplit.disabled = false;
+        return;
+    }
+
+    const ctx = { total: 0, mode: pkg };
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop(); // 留下不完整的一行
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                let event;
+                try {
+                    event = JSON.parse(trimmed);
+                } catch (e) {
+                    console.error("解析进度事件失败:", trimmed, e);
+                    continue;
+                }
+                handleSplitEvent(event, ctx);
+            }
+        }
+        // 处理最后可能残留的一行
+        if (buffer.trim()) {
+            try {
+                handleSplitEvent(JSON.parse(buffer.trim()), ctx);
+            } catch (_) {}
+        }
+    } catch (e) {
+        setStatus("读取进度流失败: " + e.message, "err");
+    } finally {
+        btnSplit.disabled = false;
+    }
+});
+
+// ---- 下载列表 ----
+
+function showDownloadList(files) {
+    downloadList.innerHTML = "";
+    for (const f of files) {
+        const row = document.createElement("div");
+        row.className = "download-row";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "download-name";
+        nameEl.textContent = f.name;
+        row.appendChild(nameEl);
+
+        const btn = document.createElement("button");
+        btn.className = "download-btn";
+        btn.textContent = "下载";
+        btn.addEventListener("click", () => triggerDownload(f));
+        row.appendChild(btn);
+
+        downloadList.appendChild(row);
+    }
+    downloadSection.hidden = false;
+}
+
+function triggerDownload(file) {
+    const a = document.createElement("a");
+    a.href = file.url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+}

@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# 虚拟环境
+.venv/
+venv/
+
+# IDE
+.idea/
+.vscode/
+
+# 系统
+.DS_Store
+
+# 运行期 session 临时目录（上传的音频和拆分输出）
+.tmp/
+
+# e2e 测试截图、日志、下载样本
+tests/artifacts/
+
+# 测试输入大文件（按需自己放置，不入库）
+demo.aac

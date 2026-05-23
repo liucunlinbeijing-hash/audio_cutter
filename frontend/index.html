@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>音频剪辑工具</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://unpkg.com/wavesurfer.js@7"></script>
+    <script src="https://unpkg.com/wavesurfer.js@7/dist/plugins/regions.min.js"></script>
+</head>
+<body>
+<div class="container">
+    <h1>音频剪辑工具</h1>
+
+    <!-- 文件选择 -->
+    <section class="card">
+        <label class="file-picker">
+            <input type="file" id="file-input" accept=".aac,.m4a">
+            <span>选择音频文件</span>
+        </label>
+        <div class="file-info">
+            <span id="file-name" class="muted">尚未选择文件</span>
+            <span id="file-duration" class="muted"></span>
+        </div>
+    </section>
+
+    <!-- 波形 + 播放控制 -->
+    <section class="card">
+        <div id="waveform"></div>
+        <div class="player-controls">
+            <button id="btn-play" disabled>播放</button>
+            <span id="play-time" class="muted">00:00.00 / 00:00.00</span>
+        </div>
+        <p class="muted hint">点击波形即可在该位置添加拆分点；拖动红色竖线可调整拆分位置。</p>
+    </section>
+
+    <!-- 时间段列表 -->
+    <section class="card">
+        <h2>拆分结果预览</h2>
+        <p class="muted">支持格式: <code>mm:ss</code> 或纯秒数（如 <code>01:30</code> 或 <code>90</code>）。</p>
+        <div id="segment-list"></div>
+    </section>
+
+    <!-- 拆分操作 -->
+    <section class="card">
+        <div class="split-row">
+            <label><input type="radio" name="package" value="single" checked> 单文件下载</label>
+            <label><input type="radio" name="package" value="zip"> 打包 zip 下载</label>
+            <button id="btn-split" disabled>开始拆分</button>
+        </div>
+        <div id="progress-section" hidden>
+            <div class="progress-row">
+                <progress id="progress-bar" value="0" max="100"></progress>
+                <span id="progress-percent">0%</span>
+            </div>
+            <div id="progress-text" class="muted"></div>
+        </div>
+        <div id="status" class="status"></div>
+    </section>
+
+    <!-- 下载列表 -->
+    <section class="card" id="download-section" hidden>
+        <h2>下载列表</h2>
+        <div id="download-list"></div>
+    </section>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

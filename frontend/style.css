@@ -1,0 +1,288 @@
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f4f6fa;
+    color: #222;
+}
+
+.container {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 24px 20px 48px;
+}
+
+h1 {
+    margin: 8px 0 20px;
+    font-size: 22px;
+}
+
+h2 {
+    margin: 0;
+    font-size: 16px;
+}
+
+.card {
+    background: #fff;
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+button {
+    background: #4a90d9;
+    color: #fff;
+    border: none;
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+button:disabled {
+    background: #b3c4d6;
+    cursor: not-allowed;
+}
+
+button:hover:not(:disabled) {
+    background: #3a7bc4;
+}
+
+.muted {
+    color: #888;
+    font-size: 13px;
+}
+
+code {
+    background: #f0f2f5;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 12px;
+}
+
+/* 文件选择 */
+.file-picker {
+    display: inline-block;
+    background: #4a90d9;
+    color: #fff;
+    padding: 6px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+.file-picker:hover {
+    background: #3a7bc4;
+}
+
+.file-picker input {
+    display: none;
+}
+
+.file-info {
+    display: inline-block;
+    margin-left: 12px;
+}
+
+.file-info span + span {
+    margin-left: 12px;
+}
+
+/* 波形 */
+#waveform {
+    width: 100%;
+    min-height: 120px;
+    background: #fafbfc;
+    border-radius: 6px;
+    border: 1px solid #e5e8ec;
+}
+
+.player-controls {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+/* 时间段列表 */
+.row-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.segment-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px dashed #eef0f4;
+}
+
+.segment-row:last-child {
+    border-bottom: none;
+}
+
+.segment-index {
+    width: 50px;
+    color: #555;
+    font-size: 13px;
+}
+
+.segment-row input {
+    width: 90px;
+    padding: 4px 8px;
+    border: 1px solid #d4d8df;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.segment-row .sep {
+    color: #888;
+}
+
+.segment-row .del-btn {
+    background: #e3e7ee;
+    color: #555;
+    padding: 4px 10px;
+    font-size: 12px;
+    margin-left: auto;
+}
+
+.segment-row .del-btn:hover {
+    background: #d0d6de;
+}
+
+/* 拆分 */
+.split-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.split-row button {
+    margin-left: auto;
+    background: #4caf50;
+}
+
+.split-row button:hover:not(:disabled) {
+    background: #43a047;
+}
+
+.split-row label {
+    font-size: 14px;
+}
+
+.status {
+    margin-top: 10px;
+    font-size: 13px;
+    color: #555;
+    min-height: 18px;
+}
+
+.status.err {
+    color: #d9534f;
+}
+
+.status.ok {
+    color: #4caf50;
+}
+
+/* 提示文字 */
+.hint {
+    margin-top: 10px;
+    margin-bottom: 0;
+}
+
+/* segment 输入框只读样式 */
+.segment-row input[readonly] {
+    background: #f4f6fa;
+    color: #888;
+    cursor: not-allowed;
+}
+
+/* 进度条 */
+#progress-section {
+    margin-top: 12px;
+}
+
+.progress-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+#progress-bar {
+    flex: 1;
+    height: 10px;
+    appearance: none;
+    border: none;
+    border-radius: 5px;
+    background: #eef0f4;
+    overflow: hidden;
+}
+
+#progress-bar::-webkit-progress-bar {
+    background: #eef0f4;
+    border-radius: 5px;
+}
+
+#progress-bar::-webkit-progress-value {
+    background: #4caf50;
+    border-radius: 5px;
+    transition: width 0.15s linear;
+}
+
+#progress-bar::-moz-progress-bar {
+    background: #4caf50;
+    border-radius: 5px;
+}
+
+#progress-percent {
+    width: 44px;
+    text-align: right;
+    font-size: 13px;
+    color: #444;
+    font-variant-numeric: tabular-nums;
+}
+
+#progress-text {
+    margin-top: 4px;
+    font-size: 13px;
+}
+
+/* 下载列表 */
+.download-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px dashed #eef0f4;
+}
+
+.download-row:last-child {
+    border-bottom: none;
+}
+
+.download-name {
+    font-size: 14px;
+    color: #333;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.download-btn {
+    margin-left: auto;
+    background: #4caf50;
+    padding: 4px 14px;
+    font-size: 13px;
+}
+
+.download-btn:hover:not(:disabled) {
+    background: #43a047;
+}
